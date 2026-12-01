@@ -291,16 +291,37 @@
     return state.chips.find(card=>card.id === canonicalChipId(id) && card.active !== false);
   }
   function homeCatalog(state, filters) {
-    const latest = state.chips.reduce((year, item) =>
-      item.active === false ? year : Math.max(year, item.releaseBatchYear || 0), 0);
-    const rank = item => {
-      if (item.releaseBatchYear === latest) return 0;
-      if (/^official-cn-\d+$/.test(item.id) && item.tags.length === 0) return 1;
-      return item.releaseBatch ? 2 : 3;
+    const displayYear = card => card.releaseBatchId ? (card.releaseBatchYear || card.year || 0) : (card.year || 0);
+    const newest = state.chips.reduce((year,card)=>card.active === false ? year : Math.max(year,displayYear(card)),0);
+    const classic = card => !card.releaseBatchId && /^official-cn-\d+$/.test(card.id) && card.tags.length === 0;
+    const section = card => {
+      if (newest && displayYear(card) === newest) return 0;
+      if (classic(card)) return 1;
+      return displayYear(card) ? 2 : 3;
     };
-    return catalog(state, filters).sort((a,b) => rank(a) - rank(b) ||
-      (a.releaseBatchOrder ?? 0) - (b.releaseBatchOrder ?? 0) ||
-      (a.releaseBatchPosition ?? 0) - (b.releaseBatchPosition ?? 0));
+    const withinYear = (a,b) => {
+      if (a.releaseBatchId && b.releaseBatchId) {
+        return (a.releaseBatchOrder ?? Infinity) - (b.releaseBatchOrder ?? Infinity) ||
+          a.releaseBatchId.localeCompare(b.releaseBatchId) ||
+          (a.releaseBatchPosition ?? Infinity) - (b.releaseBatchPosition ?? Infinity) ||
+          a.id.localeCompare(b.id);
+      }
+      if (Boolean(a.releaseBatchId) !== Boolean(b.releaseBatchId)) return a.releaseBatchId ? -1 : 1;
+      return MARKETS.indexOf(a.market) - MARKETS.indexOf(b.market) ||
+        (a.series || '').localeCompare(b.series || '', 'zh-CN') ||
+        FORMS.indexOf(a.packagingForm) - FORMS.indexOf(b.packagingForm) ||
+        a.name.localeCompare(b.name, 'zh-CN', {numeric:true}) ||
+        a.id.localeCompare(b.id);
+    };
+    const items = catalog(state,filters);
+    if (filters?.order) {
+      return packagingYearGroups(items,filters.order).flatMap(([,group])=>group.sort(withinYear));
+    }
+    return items.sort((a,b)=>{
+      const aSection = section(a), bSection = section(b);
+      if (aSection === 1 && bSection === 1) return 0; // Keep the established classic display sequence.
+      return aSection - bSection || displayYear(b) - displayYear(a) || withinYear(a,b);
+    });
   }
   function packagingYearGroups(items, order) {
     const byYear = new Map();
@@ -320,7 +341,7 @@
       if (!batches.has(id)) batches.set(id,{id,name:card.releaseBatch,year:card.releaseBatchYear,sourceUrl:card.releaseBatchSourceUrl,cards:[]});
       batches.get(id).cards.push(card);
     }
-    return [...batches.values()].filter(batch=>batch.cards.some(matches)).sort((a,b)=>b.year-a.year);
+    return [...batches.values()].filter(batch=>batch.cards.some(matches));
   }
   function batchProgress(state, query) {
     const owned = new Set(state.favorites.filter(item=>item.userId === state.currentUserId && item.status === 'owned')
