@@ -121,12 +121,21 @@ body { display: block; background: var(--bg); }
 }
 .package-option.selected { border-color: #9b751d; background: #fff8de; }
 .package-option img { width: 54px; height: 62px; object-fit: contain; }
+.package-option .image-pending { width: 54px; height: 62px; flex: 0 0 54px; gap: 0; }
+.package-option .image-pending svg { width: 18px; height: 18px; }
+.package-option .image-pending span { font-size: 10px; }
+.research { margin-top: 16px; }
+.research summary { cursor: pointer; font-weight: 600; }
+.back-to-top { position: absolute; right: var(--gutter); bottom: calc(85px + env(safe-area-inset-bottom)); z-index: 5; }
+.back-to-top[hidden] { display: none; }
 .package-option span { min-width: 0; overflow-wrap: anywhere; }
 .package-option small { display: block; margin-top: 4px; color: var(--muted); }
 .batch-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 0 var(--gutter) 16px; }
 .batch-progress { font-size: 14px; }
 .batch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .batch-meter { display: block; width: calc(100% - 2 * var(--gutter)); height: 8px; margin: 0 var(--gutter) 16px; accent-color: #bd881b; }
+.batch-undo { display: flex; justify-content: flex-end; margin: -8px var(--gutter) 8px; }
+.batch-undo .text-btn { min-height: 44px; }
 .batch-mark-grid { row-gap: 22px; align-items: stretch; }
 .batch-mark-card { min-width: 0; display: flex; flex-direction: column; }
 .batch-mark-card .chip-card { display: block; width: 100%; margin-block-end: 0; }

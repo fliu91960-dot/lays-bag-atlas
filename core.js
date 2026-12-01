@@ -174,6 +174,7 @@
   }
   function user(state) { return state.users.find(item => item.id === state.currentUserId); }
   function requireAdmin(state) { assert(user(state) && ['admin', 'owner'].includes(user(state).role), '当前身份没有管理员权限'); }
+  const safeSource = value => { try { const u = new URL(value); return u.protocol === 'https:' && ['www.lays.com.cn','www.pepsico.com.cn','m.thepaper.cn','www.dealmoon.com','marketfoodasia.com','tao.hooos.com','www.foodaily.com','foodaily.com','post.smzdm.com','k.sina.cn','k.sina.com.cn','www.sohu.com','www.sayweee.com','wiki.smzdm.com','ma.gfsuper.com','www.digitaling.com','socialbeta.com','mightydepot.com','www.topfoo.com','www.ganhuoku.cn','www.foodtalks.cn','www.tentopsnacks.com','exoticers.com','americanuncleshop.fr','exosweet.com','www.foodinc.com.cn','www.smzdm.com','www.xinyingyang.com','candyfunhouse.com','shopee.ph','www.alibaba.com','www.umall.com.au','www.charmfoods.com.tw','www.yami.com','xinwen.bjd.com.cn','24h.pchome.com.tw','afamily.vn','shop.tiktok.com','laysaroundtheworld.com','shopee.tw','ufood.com.hk','beautycornerca.com','biggo.com.tw','online.citysuper.com.hk','style.udn.com','www.cosmopolitan.com','www.weee.com','www.wellcome.com.hk','fuji-san.ru','eg.alpremium.ca','exoticsnacks.com','online.carrefour.com.tw','tw.buy.yahoo.com','www.rakuten.com.tw','www.snaxo.ca','eorder.soda-mall.com','exoticsnackguysonline.com','munchaddict.com','shop.app','www.hktvmall.com','www.mintel.com','www.sina.cn','www.scrummy.pl','kimchi.pl','eg1717.pixnet.net','j-k-house.myshopify.com','www.fairprice.com.sg','ezbuyco.com','shop.pxgo.com.tw','choco-yummy.com.ua','rozetka.com.ua','www.exodrinks.fr','www.waitrose.ae','sugarrushshop.co.uk','www.pns.hk','www.home-snack.com','www.sinosplice.com','ep.shxwcb.com','www.noveltybee-store.com','onelife.tw','m.bjnews.com.cn','pangjing.cn','www.4anet.com','www.cbndata.com','static.zhoudaosh.com','www.foodszs.com','www.mobilewiz.com.tw','news.sina.com.cn','www.dadamokujin.com','beautycornerca.com','www.yilantop.com','www.pinterest.com'].includes(u.hostname) && !u.username && !u.password; } catch (_) { return false; } };
   function validImage(value) {
     return typeof value === 'string' && value.length <= 8 * 1024 * 1024 &&
       (/^assets\/[a-z0-9_-]+\.(png|jpg|webp)$/.test(value) || /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/=]+$/.test(value));
@@ -207,21 +208,30 @@
   }
   function normalizeSearch(value) {
     return String(value ?? '').normalize('NFKC').toLowerCase()
-      .replace(/泡泡瑪特/g,'泡泡玛特').replace(/臺灣|台灣|臺湾/g,'台湾').replace(/香港特別行政區/g,'香港');
+      .replace(/蕃茄/g,'番茄').replace(/起司|芝士|乳酪/g,'奶酪')
+      .replace(/樂事/g,'乐事').replace(/國/g,'国')
+      .replace(/[瑪臺灣鹽蔥烤燒雞蝦蟹鍋蒜檸檬櫻荔榴蓮薑醬魚鮮濃鹹鴨薯條經典風蔬脆餅餡鐵蔔捲裝聯區陸別]/g,
+        char=>'玛台湾盐葱烤烧鸡虾蟹锅蒜柠檬樱荔榴莲姜酱鱼鲜浓咸鸭薯条经典风蔬脆饼馅铁卜卷装联区陆别'[
+          '瑪臺灣鹽蔥烤燒雞蝦蟹鍋蒜檸檬櫻荔榴蓮薑醬魚鮮濃鹹鴨薯條經典風蔬脆餅餡鐵蔔捲裝聯區陸別'.indexOf(char)])
+      .replace(/香港特别行政区/g,'香港');
   }
   function searchFilter(query, specification, batchOnly = false) {
     const weights = [];
     const years = [];
-    const words = normalizeSearch(query).replace(/[、,/]/g,' ').replace(/(?<!\d)(\d{4})\s*年/g, (_, year) => {
-      years.push(Number(year));
-      return ' ';
-    }).replace(/(?<![\d.])(\d+(?:\.\d+)?)\s*(?:g\b|克)/g, (_, grams) => {
+    const words = normalizeSearch(query).replace(/[、,/]/g,' ').replace(/(?<![\d.])(\d+(?:\.\d+)?)\s*(?:g\b|克)/g, (_, grams) => {
       weights.push(Number(grams) + 'g');
+      return ' ';
+    }).replace(/(?<![\d.])(?:(包装(?:发行)?|发行批次|批次|口味首见|首见)\s*:?\s*)?(\d{4})(?:\s*年(?!\d)|(?![\d.a-z]))/g, (_, scope, year) => {
+      years.push([scope || '',Number(year)]);
       return ' ';
     }).trim().split(/\s+/).filter(Boolean);
     if (specification) weights.push(specification);
     return item => {
-      if (years.length && !years.every(year=>year === item.releaseBatchYear || (!batchOnly && year === item.year))) return false;
+      if (!years.every(([scope,year])=>{
+        if (scope.startsWith('包装')) return !batchOnly && year === item.year;
+        if (scope.endsWith('首见')) return !batchOnly && year === (item.firstSeenYear || item.flavorDocumentedYear);
+        return year === item.releaseBatchYear || (!scope && !batchOnly && year === item.year);
+      })) return false;
       if (weights.length) {
         const available = packageWeights(item);
         if (!weights.every(weight=>available.includes(weight))) return false;
@@ -248,6 +258,11 @@
       .filter(item => !f.tag || (f.tag === '常规' ? item.tags.length === 0 :
         item.tags.includes(f.tag) || (f.tag === '限定' && item.tags.includes('城市限定'))));
   }
+  function catalogueUpdatedAt(cards) {
+    const dates = cards.flatMap(card=>[card.updateTime,card.sourceCheckedAt])
+      .filter(value=>typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value));
+    return dates.sort().at(-1)?.slice(0,10) || '';
+  }
   function filterValues(state, key, query, matches = catalog(state, query)) {
     if (key === 'imageStatus' && !state.chips.some(card=>card.active !== false && !hasFrontImage(card))) return [];
     const candidates = query[key] && key !== 'order' ? catalog(state,{...query,[key]:''}) : matches;
@@ -271,9 +286,9 @@
     return flavor ? state.chips.filter(card=>card.active !== false && card.id !== current.id &&
       normalizeSearch(card.flavor).trim() === flavor) : [];
   }
+  const canonicalChipId = id => MERGED_CARDS.find(([oldId])=>oldId === id)?.[1] || id;
   function resolvePublicChip(state, id) {
-    const target = MERGED_CARDS.find(([oldId])=>oldId === id)?.[1] || id;
-    return state.chips.find(card=>card.id === target && card.active !== false);
+    return state.chips.find(card=>card.id === canonicalChipId(id) && card.active !== false);
   }
   function homeCatalog(state, filters) {
     const latest = state.chips.reduce((year, item) =>
@@ -297,8 +312,7 @@
     return [...byYear].sort(([a],[b])=>a === null ? 1 : b === null ? -1 : order === 'year-asc' ? a-b : b-a);
   }
   function releaseBatches(state, query) {
-    const terms = normalizeSearch(query).replace(/(^|\s)(\d{4})(?=[^\d.\s年])/g,'$1$2 ');
-    const matches = searchFilter(terms,undefined,true);
+    const matches = searchFilter(query,undefined,true);
     const batches = new Map();
     for (const card of homeCatalog(state)) {
       const id = card.releaseBatchId;
@@ -317,9 +331,56 @@
       return {...batch,owned:count,progress};
     });
   }
+  function favoriteRecord(state, chipId) {
+    return state.favorites.find(item=>item.userId === state.currentUserId && item.chipId === chipId);
+  }
+  function exportFavorites(state) {
+    return {version:1, favorites:state.favorites.filter(item=>item.userId === state.currentUserId)
+      .map(({chipId,status,updateTime})=>({chipId,status,updateTime:updateTime || null}))};
+  }
+  function importFavorites(state, backup) {
+    const hasKeys = (value, keys) => value && Object.keys(value).length === keys.length && keys.every(key=>Object.hasOwn(value,key));
+    assert(hasKeys(backup,['version','favorites']) && backup.version === 1 &&
+      Array.isArray(backup.favorites) && backup.favorites.length <= 20000,'收藏备份格式或版本不受支持');
+    const cards = new Set(state.chips.map(chip=>chip.id));
+    const existing = new Set(exportFavorites(state).favorites.map(item=>canonicalChipId(item.chipId)));
+    const candidates = new Map();
+    const result = {added:0,existing:0,duplicates:0,unknown:0,merged:0};
+    for (const item of backup.favorites) {
+      assert(hasKeys(item,['chipId','status','updateTime']) && typeof item.chipId === 'string' &&
+        /^[a-zA-Z0-9_-]{1,120}$/.test(item.chipId) && ['owned','wanted'].includes(item.status) &&
+        (item.updateTime === null || (typeof item.updateTime === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(item.updateTime) &&
+          Number.isFinite(Date.parse(item.updateTime)) && new Date(item.updateTime).toISOString() === item.updateTime)),'收藏备份包含无效记录');
+      const chipId = canonicalChipId(item.chipId);
+      if (!cards.has(chipId)) { result.unknown++; continue; }
+      if (chipId !== item.chipId) result.merged++;
+      const previous = candidates.get(chipId);
+      if (previous) result.duplicates++;
+      if (!previous || (item.updateTime || '') > (previous.updateTime || '')) {
+        candidates.set(chipId,{chipId,status:item.status,updateTime:item.updateTime,userId:state.currentUserId});
+      }
+    }
+    const additions = [...candidates.values()].filter(item=>!existing.has(item.chipId));
+    result.added = additions.length;
+    result.existing = candidates.size - result.added;
+    return {result,state:additions.length ? {...state,favorites:state.favorites.concat(additions)} : state};
+  }
+  function collectionProgress(state) {
+    const active = catalog(state);
+    const owned = new Set(favorites(state,'owned').map(chip=>chip.id));
+    const regions = new Map();
+    let count = 0;
+    for (const chip of active) {
+      if (!regions.has(chip.market)) regions.set(chip.market,{market:chip.market,total:0,owned:0});
+      const region = regions.get(chip.market);
+      region.total++;
+      if (owned.has(chip.id)) { region.owned++; count++; }
+    }
+    return {total:active.length,owned:count,regions:[...regions.values()],
+      archived:favorites(state).filter(chip=>chip.active === false).length};
+  }
   function favoriteStatus(state, chipId) {
-    const relation = state.favorites.find(item => item.userId === state.currentUserId && item.chipId === chipId);
-    return relation ? relation.status : '';
+    return favoriteRecord(state,chipId)?.status || '';
   }
   function favorites(state, status, options = {}) {
     const own = state.favorites.filter(item => item.userId === state.currentUserId && (!status || item.status === status));
@@ -336,6 +397,13 @@
     const current = favoriteStatus(state, chipId);
     if (current === status || (!status && removeOnlyIf && current !== removeOnlyIf)) return state;
     return replaceFavorites(state,new Set([chipId]),status);
+  }
+  function undoFavorite(state, {id,before,after}) {
+    const current = favoriteRecord(state,id);
+    if (current?.status !== after?.status || current?.updateTime !== after?.updateTime) return state;
+    const next = setFavorite(state,id,before?.status || '');
+    if (next !== state && before) favoriteRecord(next,id).updateTime = before.updateTime;
+    return next;
   }
   function setFavoriteBatch(state, chipIds, previous, status) {
     assert(['owned','wanted'].includes(previous) && ['', 'owned', 'wanted'].includes(status) && status !== previous,
@@ -504,6 +572,6 @@
     for (const submission of value.submissions) { assert(submission && ['pending', 'approved', 'rejected'].includes(submission.status) && users.has(submission.userId) && typeof submission.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(submission.id) && !submissionIds.has(submission.id), '备份投稿格式不正确'); cleanFields(submission, !submission.targetChipId); assert(submission.coverImage || submission.backImage, '投稿缺少图片'); assert(submission.status !== 'approved' || seen.has(submission.chipId), '备份投稿缺少已收录图鉴'); assert(!submission.chipId || seen.has(submission.chipId), '备份投稿关联不存在'); assert(typeof submission.reviewRemark === 'string' && submission.reviewRemark.length <= 300, '审核说明格式不正确'); submissionIds.add(submission.id); }
     return clone(value);
   }
-  return { MARKETS, TAGS, FORMS, FOCUS_WEIGHTS, FIELD_NAMES, initialState, migrateState, bindIdentity, clone, user, packageWeights, catalog, filterValues, homeCatalog, packagingYearGroups, releaseBatches, batchProgress, relatedPackaging, resolvePublicChip, favorites, favoriteStatus, setFavorite, setFavoriteBatch,
-    submit, ownSubmissions, reviewFields, review, saveChip, setActive, switchUser, setUserRole, cleanFields, validImage, hasFrontImage, validateState };
+  return { MARKETS, TAGS, FORMS, FOCUS_WEIGHTS, FIELD_NAMES, initialState, migrateState, bindIdentity, clone, user, packageWeights, catalog, filterValues, homeCatalog, packagingYearGroups, releaseBatches, batchProgress, relatedPackaging, resolvePublicChip, favorites, favoriteRecord, favoriteStatus, setFavorite, setFavoriteBatch, undoFavorite,
+    safeSource,catalogueUpdatedAt,exportFavorites,importFavorites,collectionProgress,submit, ownSubmissions, reviewFields, review, saveChip, setActive, switchUser, setUserRole, cleanFields, validImage, hasFrontImage, validateState };
 });

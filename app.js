@@ -27,7 +27,7 @@
   };
   const thumbnails = JSON.parse(document.querySelector('meta[name="atlas-thumbnails"]')?.content || '{}');
   const photoRetries = new Map();
-  const safeSource = value => { try { const u = new URL(value); return u.protocol === 'https:' && ['www.lays.com.cn','www.pepsico.com.cn','m.thepaper.cn','www.dealmoon.com','marketfoodasia.com','tao.hooos.com','www.foodaily.com','foodaily.com','post.smzdm.com','k.sina.cn','k.sina.com.cn','www.sohu.com','www.sayweee.com','wiki.smzdm.com','ma.gfsuper.com','www.digitaling.com','socialbeta.com','mightydepot.com','www.topfoo.com','www.ganhuoku.cn','www.foodtalks.cn','www.tentopsnacks.com','exoticers.com','americanuncleshop.fr','exosweet.com','www.foodinc.com.cn','www.smzdm.com','www.xinyingyang.com','candyfunhouse.com','shopee.ph','www.alibaba.com','www.umall.com.au','www.charmfoods.com.tw','www.yami.com','xinwen.bjd.com.cn','24h.pchome.com.tw','afamily.vn','shop.tiktok.com','laysaroundtheworld.com','shopee.tw','ufood.com.hk','beautycornerca.com','biggo.com.tw','online.citysuper.com.hk','style.udn.com','www.cosmopolitan.com','www.weee.com','www.wellcome.com.hk','fuji-san.ru','eg.alpremium.ca','exoticsnacks.com','online.carrefour.com.tw','tw.buy.yahoo.com','www.rakuten.com.tw','www.snaxo.ca','eorder.soda-mall.com','exoticsnackguysonline.com','munchaddict.com','shop.app','www.hktvmall.com','www.mintel.com','www.sina.cn','www.scrummy.pl','kimchi.pl','eg1717.pixnet.net','j-k-house.myshopify.com','www.fairprice.com.sg','ezbuyco.com','shop.pxgo.com.tw','choco-yummy.com.ua','rozetka.com.ua','www.exodrinks.fr','www.waitrose.ae','sugarrushshop.co.uk','www.pns.hk','www.home-snack.com','www.sinosplice.com','ep.shxwcb.com','www.noveltybee-store.com','onelife.tw','m.bjnews.com.cn','pangjing.cn','www.4anet.com','www.cbndata.com','static.zhoudaosh.com','www.foodszs.com','www.mobilewiz.com.tw','news.sina.com.cn','www.dadamokujin.com','beautycornerca.com','www.yilantop.com','www.pinterest.com'].includes(u.hostname) && !u.username && !u.password; } catch (_) { return false; } };
+  const {safeSource} = C;
   const date = value => { const d = new Date(value); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('zh-CN'); };
   const statusName = { pending:'待审核', approved:'已收录', rejected:'未通过' };
   let state, route = { name:'catalog' }, trail = [], sheet = null, draft = null, busy = false;
@@ -50,6 +50,7 @@
   const defaultFilters = () => ({search:'', ...Object.fromEntries(filterKeys.map(key=>[key,'']))});
   let filters = defaultFilters(), favoriteTab = 'owned', favoriteSearch = '', adminTab = 'pending', historyTab = '';
   let side = 'coverImage', toastTimer;
+  let batchUndo = null;
   function toast(message) {
     root.querySelector('.toast')?.remove();
     const element = document.createElement('div'); element.className = 'toast'; element.setAttribute('role','status'); element.textContent = message;
@@ -76,12 +77,9 @@
   }
   function card(item, showBatch, eager, showStatus = true) {
     const status = showStatus ? C.favoriteStatus(state, item.id) : '';
-    const thumbnail = thumbnails[item.coverImage];
     const cover = item.imagePending
       ? '<div class="image-pending">' + icon('bag') + '<span>图片待补</span></div>'
-      : '<img data-packaging-photo loading="' + (eager ? 'eager' : 'lazy') + '" decoding="async"' +
-        (thumbnail ? ' srcset="' + esc(thumbnail) + ' 1x"' : '') + ' src="' +
-        esc(image(item.coverImage)) + '" alt="' + esc(item.name) + '正面">';
+      : listPhoto(item,item.name + '正面',eager);
     return '<button type="button" class="chip-card" data-action="detail" data-id="' + esc(item.id) + '" aria-label="查看' + esc(item.name) + '"><div class="chip-art ' + (item.sourceKind === 'official' ? 'official' : !item.isDemo ? 'uploaded' : '') + '">' + cover + (status ? '<span class="owned-badge ' + status + '">' + icon(status === 'owned' ? 'check' : 'heart') + (status === 'owned' ? '已拥有' : '想要') + '</span>' : '') + (item.active === false ? '<span class="owned-badge">已下架</span>' : '') + '</div><h3>' + esc(item.name) + '</h3><div class="chip-meta"><span>' + esc(C.packageWeights(item).join(' / ') || '规格待核实') + '</span>' + '<span>·</span><span>' + esc(item.market) + '</span></div><p class="chip-year">' + esc(yearLabel(item)) + '</p><div class="tag-row">' + tags(item,true,showBatch) + '</div></button>';
   }
   function filterLabel(key, value) {
@@ -147,12 +145,23 @@
     const countButtons = stats.map(([id,name,count]) => button('<strong>' + count + '</strong><small>' + name + '</small>', 'stat', '', 'data-name="' + id + '"')).join('');
     const submissionsMenu = PUBLIC ? '' : menu('file','投稿记录','history',String(submissions.length));
     const adminMenu = !PUBLIC && user.role !== 'user' ? menu('shield','管理图鉴与投稿','admin',state.submissions.filter(s => s.status === 'pending').length + ' 条待审') : '';
-    return '<main class="page" data-screen-label="我的"><header class="topbar"><h1>我的</h1></header><div class="profile-block"><div class="avatar">' + icon(user.role === 'owner' ? 'shield' : 'user') + '</div><div><h2>' + esc(user.name) + '</h2><p>' + (adminMenu ? '本地管理员' : '收藏仅自己可见') + '</p></div></div><div class="stats">' + countButtons + '</div><div class="menu">' + submissionsMenu + adminMenu + menu('info','关于图鉴','about') + '</div><p class="local-note">' + (R.readOnly ? '浏览器已限制存储，开放存储后即可收藏。' : '收藏保存在当前浏览器。') + '</p></main>' + navigation();
+    const progress = C.collectionProgress(state);
+    const regional = progress.regions.map(region=>menu('bag',esc(region.market),'region-progress',
+      region.owned + '/' + region.total).replace('data-action="region-progress"','data-action="region-progress" data-market="' + esc(region.market) + '"')).join('');
+    const collection = '<div class="menu"><p class="source-note">上架包装已拥有 ' + progress.owned + '/' + progress.total +
+      ' 款</p><progress class="batch-meter" aria-label="整体收藏进度" value="' + progress.owned + '" max="' + (progress.total || 1) +
+      '"></progress>' + regional + (progress.archived ? '<p class="source-note">另有 ' + progress.archived +
+      ' 款已下架，收藏仍保留</p>' : '') + '</div>';
+    const backup = R.readOnly ? '' : '<div class="menu">' + menu('file','导出收藏','export-favorites') +
+      menu('upload','导入收藏','pick-favorites') + '<input id="favorite-file" type="file" accept=".json,application/json" hidden></div>';
+    return '<main class="page" data-screen-label="我的"><header class="topbar"><h1>我的</h1></header><div class="profile-block"><div class="avatar">' + icon(user.role === 'owner' ? 'shield' : 'user') + '</div><div><h2>' + esc(user.name) + '</h2><p>' + (adminMenu ? '本地管理员' : '收藏仅自己可见') + '</p></div></div><div class="stats">' + countButtons + '</div>' + collection + backup + '<div class="menu">' + submissionsMenu + adminMenu + menu('info','关于图鉴','about') + '</div><p class="local-note">' + (R.readOnly ? '浏览器已限制存储，开放存储后即可收藏。' : '收藏保存在当前浏览器。') + '</p></main>' + navigation();
   }
   function historyMarkupFor(chip) {
     const link = (url,text) => safeSource(url) ? ' <a target="_blank" rel="noopener noreferrer" href="' + esc(url) + '">' + text + ' ↗</a>' : '';
     const batchSource = link(chip.releaseBatchSourceUrl,'批次来源');
-    return (batchSource ? '<p class="source-note">' + batchSource + '</p>' : '') + (chip.timelineSource ? '<p class="description">时间线参考：' + esc(chip.timelineRecordId) + ' · ' + esc(chip.timelineSource) + '。' + esc(chip.timelineEvidence) + '。' + esc(chip.timelineNote) + '</p>' : '') + (chip.yearEvidence ? '<p class="description">' + esc(chip.yearEvidence) + (chip.yearEvidenceUrl === chip.releaseBatchSourceUrl ? '' : link(chip.yearEvidenceUrl,'年份依据')) + '</p>' : '') + (chip.historyNote ? '<p class="description">' + esc(chip.historyNote) + link(chip.historyUrl,'历史资料') + '</p>' : '');
+    const evidence = (batchSource ? '<p class="source-note">' + batchSource + '</p>' : '') + (chip.timelineSource ? '<p class="description">时间线参考：' + esc(chip.timelineRecordId) + ' · ' + esc(chip.timelineSource) + '。' + esc(chip.timelineEvidence) + '。' + esc(chip.timelineNote) + '</p>' : '') + (chip.yearEvidence ? '<p class="description">' + esc(chip.yearEvidence) + (chip.yearEvidenceUrl === chip.releaseBatchSourceUrl ? '' : link(chip.yearEvidenceUrl,'年份依据')) + '</p>' : '') + (chip.historyNote || chip.historyUrl ? '<p class="description">' + esc(chip.historyNote) + link(chip.historyUrl,'历史资料') + '</p>' : '');
+    return '<details class="research"><summary>资料考证</summary>' +
+      (evidence || '<p class="description">历史资料待核实</p>') + '</details>';
   }
   function detailMarkup() {
     const chip = state.chips.find(c => c.id === route.id);
@@ -167,12 +176,13 @@
     const picture = detailPicture(chip);
     const switcher = chip.backImage ? '<div class="image-switch">' + [['coverImage','正面'],['backImage','背面']].map(([key,title]) => button(title,'side',side === key ? 'active' : '', 'data-side="' + key + '" aria-pressed="' + (side === key) + '"')).join('') + '</div>' : '';
     const seen = chip.firstSeenYear || chip.flavorDocumentedYear;
-    const facts = [['发行市场',chip.market],['包装年份',chip.year ? chip.year + '年' : '待核实'],['包装形态',chip.packagingForm]];
+    const facts = [['发行市场',chip.market],['包装发行年份',chip.year ? chip.year + '年' : '待核实'],['包装形态',chip.packagingForm]];
+    if (chip.releaseBatchYear) facts.push(['发行批次年份',chip.releaseBatchYear + '年']);
     if (chip.imageSpecification && chip.imageSpecification !== '待核实') facts.push(['图示规格',chip.imageSpecification]);
     if (chip.specification !== chip.imageSpecification && chip.specification && chip.specification !== '待核实') facts.push(['已知规格',chip.specification]);
     if (chip.series) facts.push(['产品系列',chip.series]);
     if (chip.flavor && chip.flavor !== chip.name) facts.push(['口味',chip.flavor]);
-    if (seen) facts.push(['口味首见',seen + '年' + (chip.firstSeenProvisional ? '（待核）' : '')]);
+    facts.push(['口味首见年份',seen ? seen + '年' + (chip.firstSeenProvisional ? '（待核实）' : '') : '待核实']);
     const rows = facts.map(([label,value]) => '<div><dt>' + label + '</dt><dd>' + esc(value) + '</dd></div>').join('');
     const imageSource = safeSource(chip.sourceUrl) ? '<p class="source-note">图片来源：<a target="_blank" rel="noopener noreferrer" href="' + esc(chip.sourceUrl) + '">' + esc(chip.sourceLabel || '素材来源') + ' ↗</a></p>' : '';
     const contribute = !PUBLIC && chip.active !== false ? button(icon('upload') + '补充包装图片','contribute','btn secondary full','data-id="' + esc(chip.id) + '"') : '';
@@ -180,11 +190,11 @@
     const versions = C.relatedPackaging(state,chip.id);
     const cue = chip.id === 'wasabi-jm' ? '<p class="description">袋面口号「芥么离谱」可用于辨认这版夏季限定。</p>' : '';
     const related = versions.length ? '<section class="related-packaging"><h2>同口味其他包装</h2>' + cue + versions.map(c=>packageOption(c,'detail')).join('') + '</section>' : '';
-    const actions = chip.active === false
+    const actions = R.readOnly ? '<p class="form-hint">浏览器存储不可用，无法保存收藏。</p>' : chip.active === false
       ? (status ? button('取消收藏','favorite','btn secondary full','data-status=""') : '<p class="form-hint">这款图鉴已下架。</p>')
       : button(icon('check') + (status === 'owned' ? '已拥有' : '标记拥有'),'favorite','btn ' + (status === 'owned' ? 'on-owned' : 'secondary'),'data-status="owned" aria-pressed="' + (status === 'owned') + '"')
         + button(icon('heart') + (status === 'wanted' ? '已标记想要' : '想要收藏'),'favorite','btn ' + (status === 'wanted' ? 'on-wanted' : ''),'data-status="wanted" aria-pressed="' + (status === 'wanted') + '"');
-    return '<main class="page" data-screen-label="图鉴详情">' + header('图鉴详情',edit) + '<div class="detail-layout"><div><div class="detail-hero">' + picture + '</div>' + switcher + '</div><article class="detail-info"><h1>' + esc(chip.name) + '</h1><div class="tag-row">' + tags(chip) + (chip.active === false ? '<span class="tag">已下架</span>' : '') + '</div>' + batchLink + '<dl class="detail-fields">' + rows + '</dl>' + related + (chip.description ? '<p class="description">' + esc(chip.description) + '</p>' : '') + imageSource + historyMarkupFor(chip) + contribute + '</article></div></main><div class="sticky-actions"><div class="action-row">' + actions + '</div></div>';
+    return '<main class="page" data-screen-label="图鉴详情">' + header('图鉴详情',edit) + '<div class="detail-layout"><div><div class="detail-hero">' + picture + '</div>' + switcher + '</div><article class="detail-info"><h1>' + esc(chip.name) + '</h1><div class="tag-row">' + tags(chip) + (chip.active === false ? '<span class="tag">已下架</span>' : '') + '</div>' + batchLink + '<dl class="detail-fields">' + rows + '</dl>' + related + (chip.description ? '<p class="description">' + esc(chip.description) + '</p>' : '') + imageSource + historyMarkupFor(chip) + feedback(chip) + contribute + '</article></div></main><div class="sticky-actions"><div class="action-row">' + actions + '</div></div>';
   }
   function detailPicture(chip, retry = false) {
     if (side === 'coverImage' && chip.imagePending)
@@ -213,10 +223,26 @@
       if (focused) hero.querySelector('button').focus({preventScroll:true});
     } else photo.outerHTML = photoUnavailable();
   }, true);
+  function listPhoto(chip, alt = '', eager = false) {
+    const thumbnail = thumbnails[chip.coverImage];
+    return '<img data-packaging-photo loading="' + (eager ? 'eager' : 'lazy') + '" decoding="async"' +
+      (thumbnail ? ' srcset="' + esc(thumbnail) + ' 1x"' : '') +
+      ' src="' + esc(image(chip.coverImage)) + '" alt="' + esc(alt) + '">';
+  }
+  function feedback(chip) {
+    const links = ['资料纠错','补充包装'].map(label=>{
+      const product = chip ? '产品 ID：' + chip.id + '\n产品名称：' + chip.name + '\n\n' : '';
+      const query = new URLSearchParams({title:label + (chip ? ' · ' + chip.name : ''),
+        body:product + '请填写建议和资料来源链接。'});
+      return '<a href="https://github.com/fliu91960-dot/lays-bag-atlas/issues/new?' + esc(query.toString()) +
+        '" target="_blank" rel="noopener noreferrer">' + label + ' ↗</a>';
+    });
+    return '<p class="source-note feedback-links">' + links.join(' · ') + '</p>';
+  }
   function packageOption(chip, action, selected = false) {
     const specs = [chip.market,chip.packagingForm,chip.series,C.packageWeights(chip).join(' / ')].filter(Boolean);
     if (chip.year) specs.push(chip.year + '年');
-    return button('<img src="' + esc(image(chip.coverImage)) + '" alt="" loading="lazy"><span><strong>' + esc(chip.name) + '</strong><small>' + esc(specs.join(' · ')) + '</small></span>',
+    return button(listPhoto(chip) + '<span><strong>' + esc(chip.name) + '</strong><small>' + esc(specs.join(' · ')) + '</small></span>',
       action,'package-option' + (selected ? ' selected' : ''),'data-id="' + esc(chip.id) + '"' + (action === 'choose-duplicate' ? ' aria-pressed="' + selected + '"' : ''));
   }
   function batchCards(cards) {
@@ -237,16 +263,18 @@
     const owned = new Set(C.favorites(state,'owned').map(chip=>chip.id));
     const count = cards.filter(chip=>owned.has(chip.id)).length;
     const visible = route.onlyMissing ? cards.filter(chip=>!owned.has(chip.id)) : cards;
-    const progress = '<p class="batch-progress">' + (count === cards.length ? '已集齐 ' : '已拥有 ') + '<strong>' + count + '/' + cards.length + '</strong> 款</p>';
+    const progress = '<p class="batch-progress">' + (count === cards.length ? '已集齐图鉴收录款 ' : '已拥有 ') + '<strong>' + count + '/' + cards.length + '</strong> 款</p>';
     const meter = '<progress class="batch-meter" value="' + count + '" max="' + cards.length + '" aria-label="批次收藏进度"></progress>';
     const share = PUBLIC && location.protocol !== 'file:' ? button('复制批次链接','share-batch','btn secondary') : '';
     const source = safeSource(batch.sourceUrl) ? '<p class="batch-source source-note"><a href="' + esc(batch.sourceUrl) + '" target="_blank" rel="noopener noreferrer">批次资料 ↗</a></p>' : '';
-    const quick = visible.length || route.marking ? button(route.marking ? '完成标记' : '快速标记','batch-marking','btn secondary',
+    const quick = !R.readOnly && (visible.length || route.marking) ? button(route.marking ? '完成标记' : '快速标记','batch-marking','btn secondary',
       'aria-pressed="' + !!route.marking + '"') : '';
+    const undo = batchUndo?.batchId === batch.id ? '<div class="batch-undo">' +
+      button('撤销上次标记','batch-undo','text-btn') + '</div>' : '';
     const results = visible.length ? (route.marking ? batchCards(visible) : cardGrid(visible,false)) : empty('已集齐本批次收录的包装','');
     return '<main class="page" data-screen-label="发行批次">' + header(batch.name,share) + '<div class="batch-controls">' + progress +
       '<div class="batch-actions">' + button(route.onlyMissing ? '查看全部' : '只看未拥有','batch-missing','btn secondary',
-        'aria-pressed="' + !!route.onlyMissing + '"') + quick + '</div></div>' + meter + results + source + '</main>';
+        'aria-pressed="' + !!route.onlyMissing + '"') + quick + '</div></div>' + meter + undo + results + source + '</main>';
   }
   function batchDirectoryResults() {
     const progress = route.progress || '';
@@ -264,7 +292,7 @@
       const cover = batch.cards.find(C.hasFrontImage);
       const label = batch.progress === 'complete' ? '已集齐 · ' + batch.cards.length + ' 款' :
         '已拥有 ' + batch.owned + '/' + batch.cards.length + ' 款';
-      const art = cover ? '<img src="' + esc(image(cover.coverImage)) + '" alt="" loading="lazy">' : '<span class="batch-cover-empty">' + icon('bag') + '</span>';
+      const art = cover ? listPhoto(cover) : '<span class="batch-cover-empty">' + icon('bag') + '</span>';
       return button(art + '<span><strong>' + esc(batch.name) + '</strong><small>' + label + '</small></span>' + icon('arrow'),
         'open-batch','package-option batch-index-item','data-id="' + esc(batch.id) + '"');
     }).join('') + '</div>','批');
@@ -374,11 +402,12 @@
     const id = location.hash.slice('#/chip/'.length);
     return {name:'detail',id:C.resolvePublicChip(state,id)?.id || id,fromLink:true};
   }
-  function go(name, args) {
+  function go(name, args, nextFilters) {
     if (route.name === name && !args) return;
     if (PUBLIC) history.replaceState(navigationState(),'');
     if (['catalog','favorites','profile'].includes(name)) trail = [];
     else trail.push({route, scrollTop: pageScroll()});
+    if (nextFilters) filters = nextFilters;
     route = Object.assign({name},args || {}); side = 'coverImage'; sheet = null;
     draft = null; if (['submit','edit','review'].includes(name)) prepareDraft();
     render();
@@ -430,8 +459,15 @@
         '<img data-packaging-photo src="' + esc(photoRetries.get(src) || src) + '" alt="包装大图"><p>' +
         esc(chip?.name || '') + '</p></div>';
     }
-    const title = {filters:'筛选图鉴',about:'关于图鉴',discard:'放弃这次修改？',active:'下架这款图鉴？',submission:'投稿详情',share:route.name === 'batch' ? '批次链接' : '单品链接'}[sheet.type] || '';
+    const title = {filters:'筛选图鉴',about:'关于图鉴',importFavorites:'导入收藏',discard:'放弃这次修改？',active:'下架这款图鉴？',submission:'投稿详情',share:route.name === 'batch' ? '批次链接' : '单品链接'}[sheet.type] || '';
     let content = '';
+    if (sheet.type === 'importFavorites') {
+      const r = sheet.result;
+      content = '<p role="status">' + (sheet.applied ? '已新增 ' : '可新增 ') + r.added +
+        ' 条，保留已有 ' + r.existing + ' 条，合并旧编号 ' + r.merged + ' 条，去除重复 ' + r.duplicates +
+        ' 条，跳过未知产品 ' + r.unknown + ' 条。</p>' +
+        (sheet.applied || !r.added ? button('完成','close-sheet','btn full') : button('确认导入','apply-favorites','btn full'));
+    }
     if (sheet.type === 'share') content = '<label class="field"><span>选择并复制地址</span><input id="share-url" readonly value="' + esc(routeUrl(route,true)) + '"></label>';
     if (sheet.type === 'filters') {
       content = '<form id="filters-form"><div class="filter-fields">' +
@@ -441,9 +477,9 @@
         '</div><div class="filter-actions"><output id="filter-preview" aria-live="polite"></output><div class="action-row">' +
         button('重置','reset-filters','btn secondary') + '<button type="submit" class="btn">查看结果</button></div></div></form>';
     }
-    if (sheet.type === 'about') content = '<p>图鉴当前收录 ' + C.catalog(state).length + ' 条产品记录，包含不同市场、系列及包装形态。筛选支持年份、系列、袋装／罐装与净含量。详情保留素材来源。</p><p>' +
+    if (sheet.type === 'about') content = '<p>数据版本 ' + state.fixtureRevision + ' · 更新于 ' + (C.catalogueUpdatedAt(C.catalog(state)) || '待核实') + '</p><p>图鉴当前收录 ' + C.catalog(state).length + ' 条产品记录，包含不同市场、系列及包装形态。筛选支持年份、系列、袋装／罐装与净含量。详情保留素材来源。</p><p>' +
       (PUBLIC ? '在包装详情中可标记拥有或想要，收藏保存在当前浏览器。' : '收藏中预放了一组展示记录，可自行调整。图片和操作保存在当前浏览器。') +
-      '</p>' + button('知道了','close-sheet','btn full');
+      '</p>' + feedback() + button('知道了','close-sheet','btn full');
     if (sheet.type === 'discard') content = '<p>尚未保存的资料和图片会被放弃。</p><div class="action-row">' + button('继续填写','close-sheet','btn secondary') + button('放弃修改','discard','btn danger') + '</div>';
     if (sheet.type === 'active') content = '<p>下架后不再出现在公共图鉴中，已有收藏保留。管理员可以重新上架。</p><div class="action-row">' + button('取消','close-sheet','btn secondary') + button('确认下架','confirm-active','btn danger','data-id="' + esc(sheet.id) + '"') + '</div>';
     if (sheet.type === 'submission') {
@@ -475,10 +511,17 @@
     form.querySelector('.filter-empty').hidden = visible > 0;
     form.querySelector('#filter-preview').textContent = '符合条件 ' + matches.length + ' 款';
   }
+  function updateTopButton() {
+    const control = root.querySelector('[data-action="to-top"]');
+    if (control) control.hidden = pageScroll() < 650;
+  }
+  root.addEventListener('scroll',updateTopButton,true);
   function render(scrollTop = 0) {
     const functions = {catalog:catalogMarkup,favorites:favoritesMarkup,profile:profileMarkup,detail:detailMarkup,batch:batchMarkup,directory:batchDirectoryMarkup,submit:editorMarkup,edit:editorMarkup,review:editorMarkup,history:historyMarkup,admin:adminMarkup};
-    root.innerHTML = (functions[route.name] || catalogMarkup)() + sheetMarkup();
+    root.innerHTML = (functions[route.name] || catalogMarkup)() + (!sheet && ['catalog','favorites','batch','directory'].includes(route.name) ?
+      button('回到顶部','to-top','btn secondary back-to-top','hidden') : '') + sheetMarkup();
     const page = root.querySelector('.page'); if (page) { page.scrollTop = scrollTop; if (sheet) page.setAttribute('inert',''); }
+    updateTopButton();
     if (sheet) {
       root.querySelector('.bottom-nav')?.setAttribute('inert','');
       root.querySelector('.sticky-actions')?.setAttribute('inert','');
@@ -489,7 +532,7 @@
     document.title = (route.name === 'detail' ? state.chips.find(c => c.id === route.id)?.name : root.querySelector('main h1,main h2')?.textContent) || '乐事薯片袋图鉴';
   }
   function closeSheet() {
-    const opener = {zoom:'zoom',filters:'filters',about:'about',share:route.name === 'batch' ? 'share-batch' : 'share-chip'}[sheet?.type];
+    const opener = {zoom:'zoom',filters:'filters',about:'about',importFavorites:'pick-favorites',share:route.name === 'batch' ? 'share-batch' : 'share-chip'}[sheet?.type];
     sheet = null;
     render(pageScroll());
     if (opener) root.querySelector('[data-action="'+opener+'"]')?.focus({preventScroll:true});
@@ -522,6 +565,34 @@
     const a = el.dataset.action, id = el.dataset.id;
     if (a === 'overlay-close' && event.target !== el) return;
     if (['close-sheet','overlay-close'].includes(a)) return closeSheet();
+    if (a === 'region-progress') return go('catalog',{}, {...defaultFilters(),market:el.dataset.market});
+    if (a === 'pick-favorites') return document.getElementById('favorite-file').click();
+    if (a === 'export-favorites') {
+      try {
+        const backup = C.exportFavorites(await R.read());
+        const url = URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));
+        const download = document.createElement('a');
+        download.href = url;
+        download.download = '乐事图鉴收藏-' + new Date().toISOString().slice(0,10) + '.json';
+        download.click();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+      } catch (error) { toast(error.message); }
+      return;
+    }
+    if (a === 'apply-favorites') {
+      const current = sheet;
+      let result;
+      const saved = await write(s=>{
+        const imported = C.importFavorites(s,current.backup);
+        result = imported.result;
+        return imported.state;
+      },'',false);
+      if (saved && sheet === current) {
+        sheet = {type:'importFavorites',result,applied:true};
+        render(pageScroll());
+      }
+      return;
+    }
     if (a === 'nav') return go(el.dataset.name);
     if (a === 'back') return back();
     if (a === 'discard') return back(true);
@@ -543,15 +614,40 @@
       const batchId = route.id;
       const selected = el.dataset.status;
       const status = el.getAttribute('aria-pressed') === 'true' ? '' : selected;
+      let change;
       el.disabled = true;
       try {
-        const saved = await write(s=>C.setFavorite(s,id,status,selected));
+        const saved = await write(s=>{
+          const next = C.setFavorite(s,id,status,selected);
+          if (next !== s) change = {batchId,id,before:C.favoriteRecord(s,id),after:C.favoriteRecord(next,id)};
+          return next;
+        },'',false);
         if (!saved || route.name !== 'batch' || route.id !== batchId) return;
-        const current = C.favoriteStatus(state,id);
-        toast(current === 'owned' ? '已标记拥有' : current === 'wanted' ? '已标记想要' : '已取消标记');
+        if (change) batchUndo = change;
+        render(pageScroll());
+        if (change) toast(status === 'owned' ? '已标记拥有' : status === 'wanted' ? '已标记想要' : '已取消标记');
         const next = root.querySelector('[data-action="batch-mark"][data-id="' + CSS.escape(id) + '"][data-status="' + selected + '"]') ||
           root.querySelector('[data-action="batch-mark"], [data-action="batch-marking"]');
         next?.focus({preventScroll:true});
+      } finally { if (el.isConnected) el.disabled = false; }
+      return;
+    }
+    if (a === 'batch-undo' && batchUndo?.batchId === route.id) {
+      const change = batchUndo;
+      let restored = false;
+      el.disabled = true;
+      try {
+        const saved = await write(s=>{
+          const next = C.undoFavorite(s,change);
+          restored = next !== s;
+          return next;
+        },'',false);
+        if (!saved) return;
+        batchUndo = null;
+        if (route.name !== 'batch' || route.id !== change.batchId) return;
+        render(pageScroll());
+        toast(restored ? '已撤销上次标记' : '收藏已变更，无法撤销');
+        root.querySelector('[data-action="batch-marking"]')?.focus({preventScroll:true});
       } finally { if (el.isConnected) el.disabled = false; }
       return;
     }
@@ -559,7 +655,7 @@
     if (a === 'clear-batch-search' || a === 'clear-favorite-search') {
       const input = document.getElementById(a === 'clear-batch-search' ? 'batch-search' : 'favorite-search');
       input.value = '';
-      refreshSearch(input);
+      refreshSearch(input,true);
       input.focus();
       return;
     }
@@ -593,6 +689,13 @@
     }
     if (a === 'remove-filter' && filterKeys.includes(el.dataset.key)) { filters[el.dataset.key] = ''; return render(); }
     if (a === 'favorite-tab') { favoriteTab = el.dataset.tab; return render(); }
+    if (a === 'to-top') {
+      const page = root.querySelector('.page');
+      page.scrollTop = 0;
+      page.tabIndex = -1;
+      page.focus({preventScroll:true});
+      return;
+    }
     if (a === 'favorite') {
       const chipId = route.id, selected = el.dataset.status;
       const previous = selected || C.favoriteStatus(state,chipId);
@@ -601,7 +704,10 @@
       el.disabled = true;
       el.textContent = '正在保存…';
       try {
+        const wasFocused = document.activeElement === el;
         if (await write(s => C.setFavorite(s,chipId,status,previous))) {
+          if (wasFocused) (root.querySelector('[data-action="favorite"][data-status="' + selected + '"]') ||
+            root.querySelector('[data-action="back"]'))?.focus({preventScroll:true});
           const current = C.favoriteStatus(state,chipId);
           toast(current === 'owned' ? '已标记拥有' : current === 'wanted' ? '已标记想要' : '已取消收藏');
         }
@@ -682,11 +788,23 @@
     'favorite-search': {selector:'#favorite-results',markup:favoriteResults,save:value=>{favoriteSearch=value;}},
     'batch-search': {selector:'#batch-directory-results',markup:batchDirectoryResults,save:value=>{route.query=value;}}
   };
-  function refreshSearch(input) {
+  let searchTimer;
+  function refreshSearch(input, immediate = false) {
     const view = Object.hasOwn(searchViews,input.id) && searchViews[input.id];
     if (!view) return;
     view.save(input.value);
-    root.querySelector(view.selector).innerHTML = view.markup();
+    clearTimeout(searchTimer);
+    const results = root.querySelector(view.selector);
+    const update = () => {
+      if (!results?.isConnected) return;
+      results.innerHTML = view.markup();
+      results.removeAttribute('aria-busy');
+    };
+    if (immediate) update();
+    else {
+      results?.setAttribute('aria-busy','true');
+      searchTimer = setTimeout(update,150);
+    }
   }
   function refreshDuplicates(input) {
     const results = document.getElementById('duplicate-results');
@@ -710,6 +828,20 @@
   });
   root.addEventListener('change', async event => {
     const input = event.target;
+    if (input.id === 'favorite-file' && input.files?.[0]) {
+      const file = input.files[0];
+      input.value = '';
+      try {
+        if (file.size > 5 * 1024 * 1024) throw Error('收藏备份不能超过 5MB');
+        let backup;
+        try { backup = JSON.parse((await file.text()).replace(/^\uFEFF/,'')); }
+        catch (_) { throw Error('请选择有效的收藏 JSON 备份'); }
+        if (!input.isConnected) return;
+        sheet = {type:'importFavorites',backup,result:C.importFavorites(state,backup).result};
+        render(pageScroll());
+      } catch (error) { toast(error.message); }
+      return;
+    }
     if (input.form?.id === 'filters-form') return refreshFilterPreview(input.form);
     if (input.closest('#editor-form') && draft) { draft.modified = true; updateDraft(); }
     if (input.dataset.image && input.files?.[0]) {
@@ -724,7 +856,7 @@
   root.addEventListener('keydown', event => {
     if (event.key === 'Escape' && sheet) return closeSheet();
     if (event.key === 'Tab' && sheet) {
-      const focusable = [...root.querySelectorAll('[role="dialog"] button,[role="dialog"] select,[role="dialog"] input')].filter(e => !e.disabled && !e.closest('[hidden]'));
+      const focusable = [...root.querySelectorAll('[role="dialog"] button,[role="dialog"] select,[role="dialog"] input,[role="dialog"] a[href]')].filter(e => !e.disabled && !e.closest('[hidden]'));
       const index = focusable.indexOf(document.activeElement);
       if (focusable.length && event.shiftKey && index <= 0) { event.preventDefault(); focusable[focusable.length-1].focus(); }
       else if (focusable.length && !event.shiftKey && index === focusable.length-1) { event.preventDefault(); focusable[0].focus(); }
